@@ -1,0 +1,4 @@
+torch>=2.0
+safetensors>=0.4
+cryptography>=42.0
+numpy

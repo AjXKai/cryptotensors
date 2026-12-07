@@ -1,0 +1,60 @@
+>>uv run bash run_demo.sh
+
+### CLIENT: create dummy model + serialize
+Wrote model.safetensors (5 tensors)
+Wrote weights.pt (2 tensors)
+== CryptoTensors client-side serialization ==
+[1] model.safetensors: 5 tensors
+    weights.pt: 2 tensors
+    header.json: model 'dummy-mlp-classifier'
+    7 tensors to encrypt, 0 left in plaintext
+[2] Generated 7 random 256-bit DEKs
+[3] Encrypted 7 tensors with AES-256-GCM
+[4] Wrapped DEKs with master key (AES-256-KW (RFC 3394))
+[5] Generated CryptoTensors header + metadata
+[6] Signed header (Ed25519, key_id=00dca490531aa48f)
+[7] Wrote model.cryptotensors (37,072 bytes)
+
+Send to server   : the CryptoTensors file + keys/verify_key.pem
+Register with KBS: keys/master.key + keys/verify_key.pem (secure channel, never in the repo)
+Keep private     : keys/sign_key.pem
+
+### KBS: register the owner's keys and the inference server
+Registered master_key_id=11c75343c554138c bound to verify_key_id=00dca490531aa48f
+Requester 'inference-server-01' added; token written to /run/media/aj/D-volume/TODDLERS/ASD/dummy_testing/cryptotensors/server/server.token
+KBS listening on http://127.0.0.1:8700  (store: kbs_store)
+
+### SHIP: CryptoTensors file + verify key to the server
+
+### SERVER: deserialize
+== CryptoTensors server-side deserialization ==
+[1] Read model.cryptotensors: 7 tensors, layout OK
+[2] Signature valid (Ed25519, key_id=00dca490531aa48f)
+    Model: dummy-mlp-classifier v0.1.0 (owner: client-org)
+[3] Local policy OK (not_after, allowed_platforms, min_python_version, required_env)
+[kbs] 127.0.0.1 "POST /v1/key-release HTTP/1.1" 200 -
+[4] KBS at http://127.0.0.1:8700 verified remote policy and released master key 11c75343c554138c
+[5] Unwrapped 7 DEKs
+[6] Decrypted 7 tensors, verified 0 plaintext tensors
+[7] Wrote model.safetensors (34,664 bytes)
+
+### CHECK: decrypted weights == original client weights
+OK: all 7 tensors match exactly
+
+>>uv run python tests/test_security.py
+
+Positive cases
+  [PASS] in-memory load matches original weights  ->  passed
+  [PASS] selective encryption (plaintext biases) round-trips  ->  passed
+Negative cases
+  [PASS] local policy: required env var missing  ->  PolicyError: environment variable CRYPTOTENSORS_ENV must be set to 'production'
+  [PASS] KBS: wrong token  ->  KBSError: KBS refused key release (401): requester authentication failed
+  [PASS] KBS: requester not in allowed_requesters  ->  KBSError: KBS refused key release (403): requester 'rogue-server' is not allowed by the remote policy
+  [PASS] tampered header (policy stripped of restrictions)  ->  SignatureError: signature does not match the header (file was modified)
+  [PASS] flipped bit in encrypted weights  ->  DecryptionError: tensor 'encoder.2.weight' failed authentication (tampered or wrong key)
+  [PASS] flipped bit in a plaintext (hash-protected) tensor  ->  DecryptionError: plaintext tensor 'classifier.bias' failed its integrity hash
+  [PASS] truncated file  ->  FormatError: data section size does not match the tensor offsets
+  [PASS] untrusted verify key  ->  SignatureError: file was signed by a different key than the trusted verify key
+  [PASS] KBS audit log records releases and denials  ->  passed
+
+11/11 checks passed
